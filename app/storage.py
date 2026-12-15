@@ -38,6 +38,13 @@ class S3Storage:
     def get(self, key: str) -> bytes:
         return self.client.get_object(Bucket=self.bucket, Key=key)["Body"].read()
 
+    def presigned_url(self, key: str, filename: str | None, expires: int = 300) -> str:
+        """Short-lived GET link, so downloads go straight to S3 and the bucket stays private."""
+        params = {"Bucket": self.bucket, "Key": key}
+        if filename:
+            params["ResponseContentDisposition"] = f'attachment; filename="{filename}"'
+        return self.client.generate_presigned_url("get_object", Params=params, ExpiresIn=expires)
+
     def check(self) -> bool:
         try:
             self.client.head_bucket(Bucket=self.bucket)

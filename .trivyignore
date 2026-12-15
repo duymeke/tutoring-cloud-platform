@@ -1,0 +1,8 @@
+# Accepted risks (each one is in the report's security findings table with its reason).
+# S3 / ECR / CloudWatch Logs / SSM encrypted with AWS-managed keys, not customer-managed KMS keys:
+# a CMK costs $1/month each and the variant budget is $25/month.
+AVD-AWS-0132
+AVD-AWS-0033
+AVD-AWS-0017
+# S3 server access logging on the data bucket: ALB + VPC flow logs already go there; CloudTrail covers API access.
+AVD-AWS-0089

@@ -1,17 +1,25 @@
-# Starting point only: lint + tests. Extending it (build, security scans,
-# push to a registry, deploy, rollback) is part of your project.
+# CI/CD for the Tutoring sessions platform.
+#   every push / PR : lint + tests, secret scan (full history), IaC checks, image build + Trivy
+#   push to main    : push the image to ECR (tag = git SHA), deploy to k3s, verify rollout
 name: ci
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  AWS_REGION: us-east-1
+  PREFIX: ci-dinmukhamed-suleim-7398
+  IMAGE_NAME: tutoring-app
+
 jobs:
   test:
+    name: lint + tests (incl. password policy)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,3 +31,175 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: ruff check . && ruff format --check .
       - run: pytest -q
+
+  secrets:
+    name: gitleaks (full history)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks (fails the build on any finding)
+        run: |
+          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar xz gitleaks
+          ./gitleaks git --config .gitleaks.toml --redact --verbose --exit-code 1 --report-path gitleaks.json .
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-report
+          path: gitleaks.json
+          if-no-files-found: ignore
+
+  iac:
+    name: terraform + k8s + IaC scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+      - run: terraform fmt -check -recursive infra
+      - name: terraform validate
+        run: |
+          for d in infra/bootstrap infra/envs/prod; do
+            terraform -chdir=$d init -backend=false -input=false >/dev/null
+            terraform -chdir=$d validate
+          done
+      - name: kubeconform (manifests against the Kubernetes schema)
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz
+          OUT=$(scripts/ci/render-k8s.sh)
+          ./kubeconform -strict -summary -ignore-missing-schemas $(find "$OUT" -name '*.yaml')
+      - name: shellcheck
+        run: shellcheck -x scripts/node/*.sh scripts/ops/*.sh scripts/ci/*.sh
+      - name: Trivy IaC scan (Terraform + Kubernetes)
+        if: always()
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          trivyignores: .trivyignore
+          exit-code: "0" # report-only: accepted risks are listed in the report's findings table
+          format: table
+          output: trivy-config.txt
+      - name: Checkov (report only, findings table in the report)
+        if: always()
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: .
+          framework: terraform,kubernetes,dockerfile,github_actions
+          soft_fail: true
+          output_format: cli
+          output_file_path: checkov
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iac-scan-reports
+          path: |
+            trivy-config.txt
+            checkov
+          if-no-files-found: ignore
+
+  build:
+    name: build + Trivy image scan (+ push on main)
+    needs: [test, secrets, iac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # OIDC to AWS (normal account); Learner Lab uses session secrets instead
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker build
+        run: docker build -t $IMAGE_NAME:${{ github.sha }} .
+      - name: Trivy image scan (fails on CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+          output: trivy-image.txt
+      - name: Trivy image report (HIGH+CRITICAL, informational)
+        if: always()
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+          format: table
+          output: trivy-image-full.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-image-report
+          path: trivy-image*.txt
+
+      - name: AWS credentials (OIDC role)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: AWS credentials (Learner Lab session — see ADR-0004)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_ROLE_ARN == ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: push to ECR (immutable tag = git SHA)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: push
+        run: |
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          REPO="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$PREFIX/$IMAGE_NAME"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${REPO%%/*}"
+          docker tag $IMAGE_NAME:${{ github.sha }} "$REPO:${{ github.sha }}"
+          docker push "$REPO:${{ github.sha }}"
+      - name: registry scan result (ECR scan on push)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          aws ecr wait image-scan-complete --repository-name "$PREFIX/$IMAGE_NAME" --image-id imageTag=${{ github.sha }} || true
+          aws ecr describe-image-scan-findings --repository-name "$PREFIX/$IMAGE_NAME" \
+            --image-id imageTag=${{ github.sha }} --query 'imageScanFindings.findingSeverityCounts'
+
+  deploy:
+    name: deploy to k3s (fails + rolls back on bad readiness)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: AWS credentials (OIDC role)
+        if: vars.AWS_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: AWS credentials (Learner Lab session)
+        if: vars.AWS_ROLE_ARN == ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: deploy ${{ github.sha }}
+        run: scripts/ops/deploy.sh ${{ github.sha }}
+      - name: smoke test through the load balancer
+        run: |
+          . scripts/ops/lib.sh
+          URL="https://$(alb_dns)"
+          curl -skf "$URL/readyz"
+          curl -skf "$URL/info" | tee info.json
+          grep -q '${{ github.sha }}' info.json

@@ -1,0 +1,31 @@
+#!/bin/bash
+# First-boot entrypoint for a MySQL host. No secrets here: they are read from SSM by mysql.sh.
+set -euo pipefail
+exec > >(tee -a /var/log/bootstrap.log) 2>&1
+
+install -d -m 0700 /etc/tutoring
+cat >/etc/tutoring/node.env <<'EOF'
+NODE_ROLE=mysql
+MYSQL_ROLE=${role}
+SERVER_ID=${server_id}
+REGION=${region}
+AWS_DEFAULT_REGION=${region}
+BUCKET=${bucket}
+SSM_PREFIX=${ssm_prefix}
+DATA_VOLUME_ID=${volume_id}
+PEER_IP=${peer_ip}
+APP_HOSTS="${app_hosts}"
+DB_HOSTS="${db_hosts}"
+PASSWORD_MIN_LENGTH=${password_min}
+RPO_HOURS=${rpo_hours}
+LOG_GROUP_MYSQL=${log_group_mysql}
+LOG_GROUP_SYSTEM=${log_group_system}
+BOOTSTRAP_ETAG=${bootstrap_etag}
+EOF
+chmod 0600 /etc/tutoring/node.env
+
+# AWS CLI (retry until the NAT route is up)
+until snap install aws-cli --classic; do sleep 10; done
+install -d -m 0700 /opt/bootstrap
+until /snap/bin/aws s3 cp --recursive --region ${region} s3://${bucket}/bootstrap/ /opt/bootstrap/; do sleep 10; done
+bash /opt/bootstrap/mysql.sh

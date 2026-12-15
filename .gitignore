@@ -18,3 +18,15 @@ data/
 # keys
 *.pem
 *.key
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfplan
+# drill output (copy the ones you need into docs/evidence/)
+probe-*.csv
+
+# the variant tfvars holds no secrets and must be in git (assignment)
+!infra/envs/prod/terraform.tfvars

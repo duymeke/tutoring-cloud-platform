@@ -1,131 +1,108 @@
-# campus-app — final project template
+# Tutoring sessions — a production-style platform on AWS
 
-> **CSS4005 Cloud Infrastructure Construction — Final Project template (Narxoz University).** Click **“Use this template”** to create your own public repo.
-> Assignment: [final-project.pdf](https://weeebdev-edu.github.io/css4005/pdfs/final-project.pdf) · Rubric: [final-project-rubric.pdf](https://weeebdev-edu.github.io/css4005/pdfs/final-project-rubric.pdf) · Report template: [final-project-report-template.pdf](https://weeebdev-edu.github.io/css4005/pdfs/final-project-report-template.pdf) · Free tier guide: [free-tier-guide.pdf](https://weeebdev-edu.github.io/css4005/pdfs/free-tier-guide.pdf)
+CSS4005 Cloud Infrastructure Construction · Final project · **Dinmukhamed Suleim** (`ci-dinmukhamed-suleim-7398`)
 
+A FastAPI app where every *item* is a tutoring session, deployed on a platform built from
+scratch with Terraform: one VPC over two availability zones, **k3s on autoscaled VMs**, a
+**self-hosted MySQL primary + replica**, S3, SSM Parameter Store, CloudWatch, and a GitHub
+Actions pipeline that tests, scans, builds, pushes and deploys every commit.
 
-A small, production-shaped web service that you **deploy and operate** for your
-final project. The app is done for you, already observable and configurable.
-Your job is everything around it: infrastructure, containers, orchestration,
-CI/CD, secrets, monitoring, logging, security and the database.
+```
+Internet ──HTTPS 443──► ALB (public subnets, zone a + b, self-signed TLS)
+                          │  target group: /readyz on every agent
+                          ▼
+            k3s agents (ASG, app subnets a + b) ── Traefik ── Ingress ── Service ── pods (HPA 50 %)
+            k3s server (app subnet a, tainted)     ▲ deploy via SSM Run Command (API never exposed)
+                          │ 3306 (SG chain node → db, NACL on db subnets)
+                          ▼
+            MySQL primary (db subnet a) ──GTID async──► MySQL replica (db subnet b)
+            mysql.tutoring.internal (Route 53 private) → current primary
+   S3: attachments (presigned URLs) · backups (14 d) · logs · deploy bundles   ECR: images by git SHA
+   SSM Parameter Store: all secrets → 0400 files at boot      CloudWatch: dashboard, 6 alarms, logs
+   One NAT instance for egress (ADR-0001)                     S3 gateway endpoint (free)
+```
 
-Click **Use this template** to create your own repository (public, so it works
-as a portfolio). Read your course's final-project assignment for the exact
-requirements and your personal variant.
+## Personal variant
 
-## What the app does
+| Parameter | Value | Where it is applied |
+|---|---|---|
+| Theme | Tutoring sessions | `APP_NAME`, items = sessions, k6 scenario |
+| Resource prefix | `ci-dinmukhamed-suleim-7398` | every resource name and `Project` tag |
+| VPC CIDR | `10.125.0.0/16` | `infra/modules/network` (6 subnets) |
+| Traffic pattern | scheduled-peaks | scheduled ASG actions + target tracking + HPA |
+| RPO / RTO | 4 h / 1 h | DLM snapshots every 4 h, dumps every 2 h, replica; restore drill |
+| Monthly budget | $25 | AWS Budget alerts at 50 % / 100 %, cost choices in ADR-0001/0002 |
+| Database | MySQL, self-hosted | `infra/modules/database`, `scripts/node/mysql.sh` |
+| ClickHouse | no | not deployed (`CLICKHOUSE_URL` unset) |
+| Cluster | k3s-on-autoscaled-vms | `infra/modules/cluster`, `scripts/node/k3s-*.sh` |
+| HPA CPU target | 50 % | `k8s/app/hpa.yaml` |
+| Password policy | min 16, symbol required | MySQL `validate_password`, app `/api/admin/check-password`, tests |
+| Alarms | CPU > 80 %, 5xx > 10/min | `infra/modules/monitoring` |
+| Backup retention | 14 days | S3 lifecycle, DLM retain rule, log retention, binlogs |
 
-- Stores **items** (title, description) in a relational database:
-  **PostgreSQL** or **MySQL**.
-- Stores **attachments** in object storage: a local folder, **Amazon S3** or
-  **Google Cloud Storage**.
-- Optionally records every write as an event in **ClickHouse** (analytics).
-- Exposes **health checks**, **Prometheus metrics** and **JSON logs**.
-- Has a **password policy checker** you can use in your security checks.
+All variant values live in one file: [`infra/envs/prod/terraform.tfvars`](infra/envs/prod/terraform.tfvars) (no secrets).
 
-## Run it locally (5 minutes)
+## Repository layout
 
-You need Docker with Compose.
+```
+app/, tests/            the given FastAPI service (+ presigned S3 downloads, password-policy tests)
+infra/bootstrap/        remote state: encrypted versioned S3 bucket + DynamoDB lock
+infra/envs/prod/        root module, variant tfvars, outputs
+infra/modules/          network · storage · security (SGs, IAM, secrets) · database · cluster · monitoring
+scripts/node/           first-boot scripts the VMs pull from S3 (MySQL, k3s server/agent, backups, deploy)
+scripts/ops/            operator scripts: deploy, probe, failover, restore, zone failure, role checks, rotation
+k8s/                    namespaces, app (Deployment, Service, Ingress, HPA, PDB, NetworkPolicy), monitoring
+loadtest/               k6 scenario for the evening peak
+.github/workflows/      ci.yml (test → scan → build → push → deploy), rollback.yml
+docs/                   ADRs, runbooks, evidence checklist
+```
+
+## Quick start (AWS Academy Learner Lab, us-east-1)
+
+Full step-by-step guide with expected output: [docs/runbooks.md](docs/runbooks.md).
 
 ```bash
-cp .env.example .env            # edit the values; never commit .env
-docker compose up --build       # app + PostgreSQL
-curl localhost:8000/readyz      # {"ready":true,...}
-curl -X POST localhost:8000/api/items -H 'content-type: application/json' -d '{"title":"hello"}'
+# 0. tools: terraform >= 1.6, aws cli v2 + session-manager-plugin, jq, docker, (k6 for the load test)
+#    Learner Lab → AWS Details → copy the credentials into ~/.aws/credentials
+# 1. remote state (once)
+cd infra/bootstrap && terraform init && terraform apply
+terraform output -raw backend_hcl > ../envs/prod/backend.hcl
+# 2. platform (~10 min); edit owner + alert_email in terraform.tfvars first
+cd ../envs/prod && terraform init -backend-config=backend.hcl && terraform apply
+# 3. first release (CI does this on every push to main once the AWS secrets are set)
+cd ../../.. && SHA=$(git rev-parse HEAD)
+ECR=$(terraform -chdir=infra/envs/prod output -raw ecr_repository_url)
+aws ecr get-login-password | docker login -u AWS --password-stdin "${ECR%%/*}"
+docker build -t "$ECR:$SHA" . && docker push "$ECR:$SHA"
+scripts/ops/deploy.sh "$SHA"
+terraform -chdir=infra/envs/prod output app_url
 ```
 
-Other local setups:
+Teardown: `terraform -chdir=infra/envs/prod destroy` (then `infra/bootstrap` after grading).
 
-```bash
-# MySQL instead of PostgreSQL: switch DB_URL in .env to the mysql line, then
-docker compose --profile mysql up --build
-# ClickHouse analytics: uncomment CLICKHOUSE_URL in .env, then
-docker compose --profile clickhouse up --build
-# Prometheus (:9090) + Grafana (:3000, admin / GRAFANA_ADMIN_PASSWORD) with a ready dashboard
-docker compose --profile monitoring up --build
-# Port already taken on your machine? APP_PORT=8080 GRAFANA_PORT=3300 docker compose ...
-```
+## Security at a glance
 
-Run the tests and the linter without Docker:
+- Only the ALB accepts traffic from the internet (80 → 301, 443). Nodes accept only the ALB SG; MySQL only the node SG,
+  plus a stateless NACL on the DB subnets. No SSH anywhere: the SSH daemon is disabled, access is SSM Session Manager.
+- No access keys: instance roles only (`LabRole` in Learner Lab; least-privilege roles in `infra/modules/security` otherwise).
+- Secrets are generated by Terraform into SSM SecureString, read at boot into `0400` root files, turned into Kubernetes
+  Secrets at deploy time. Nothing secret in git, user data, images or tfvars.
+- Encryption at rest everywhere (EBS, S3, DynamoDB, SNS); TLS 1.2/1.3 on the ALB; replication over TLS.
+- CI: gitleaks on full history (fails), Trivy image scan (fails on CRITICAL), ECR scan on push, Trivy IaC + Checkov
+  reports, kubeconform, shellcheck, password-policy tests.
 
-```bash
-make venv && make test && make lint
-```
+## Decisions
 
-## Configuration (environment variables)
+[ADR index](docs/adr/README.md) — NAT instance, k3s on VMs, self-hosted MySQL, secrets & Learner Lab IAM gap,
+self-signed TLS, scheduled scaling, deploy through SSM.
 
-Every setting is an environment variable. **Any secret can instead be read from
-a file**: set `NAME_FILE=/path/to/file` (this is how Kubernetes and Docker
-secrets are mounted).
+## Local development
 
-| Variable | Required | Example / default | Meaning |
-|---|---|---|---|
-| `SECRET_KEY` | **yes** | 48 random chars | App secret. The app refuses to start if it's missing or shorter than 32 characters. |
-| `DB_URL` | **yes** | `postgresql+psycopg://app_rw:${DB_PASSWORD}@db:5432/campus` | Database. Use `mysql+pymysql://...` for MySQL. |
-| `DB_PASSWORD` | if `DB_URL` has `${DB_PASSWORD}` | from your secret manager | Filled into `DB_URL` and URL-encoded by the app. |
-| `CLICKHOUSE_URL` | no | `clickhouse://analytics:PW@clickhouse:8123/campus` | Enables the ClickHouse events table. |
-| `STORAGE_BACKEND` | no | `local` · `s3` · `gcs` | Where attachments go. |
-| `BUCKET` | for s3/gcs | `ivanov-230103-files` | Bucket name (or a folder for `local`). |
-| `APP_NAME` | no | `campus-app` | Shown on the home page. |
-| `APP_OWNER` | no | `Ivanov Ivan (230103001)` | **Put your name and ID here.** Shown on `/` and `/info`. |
-| `APP_VERSION`, `GIT_SHA` | no | set by your CI | Shown on `/info`; useful to prove which release is running. |
-| `LOG_LEVEL`, `LOG_FORMAT` | no | `INFO`, `json` | Logging. Keep JSON in production. |
-| `PASSWORD_MIN_LENGTH` | no | `12` | Used by the password checker. |
+The template's local setup still works: `cp .env.example .env && docker compose --profile mysql up --build`,
+`make venv test lint`.
 
-Cloud credentials are **not** configured here. boto3 (AWS) and
-google-cloud-storage (GCP) use their default credential chains: an instance
-role or service account in the cloud, `AWS_ENDPOINT_URL` for local emulators.
-Never put access keys in the image, the repo or `.env` files you commit.
+## Credits
 
-## Endpoints
-
-| Method & path | What it does |
-|---|---|
-| `GET /` | HTML page with app name, owner, version and the host that served it |
-| `GET /info` | JSON: version, git sha, hostname, db engine, storage backend |
-| `GET /healthz` | Liveness: the process is up (no dependencies checked) |
-| `GET /readyz` | Readiness: database and storage reachable, else **503** |
-| `GET /metrics` | Prometheus: `http_requests_total`, `http_request_duration_seconds`, `items_total`, `db_up` |
-| `GET/POST /api/items` | List (with `limit`, `offset`) / create items |
-| `GET/PUT/DELETE /api/items/{id}` | Read / update / delete one item |
-| `POST/GET /api/items/{id}/attachment` | Upload / download a file (multipart field `file`, max 10 MB) |
-| `POST /api/admin/check-password` | `{"password": "..."}` → which policy rules pass |
-
-Interactive API docs: `http://localhost:8000/docs`.
-
-## What's in the repo
-
-```
-app/                 the service (FastAPI, SQLAlchemy, prometheus-client)
-app/sql/             EXAMPLE least-privilege roles for PostgreSQL / MySQL, ClickHouse DDL
-tests/               pytest suite (uses SQLite, no services needed)
-Dockerfile           multi-stage, non-root, with HEALTHCHECK
-compose.yaml         LOCAL development only
-deploy/local/        Prometheus + Grafana config for the local monitoring profile
-.github/workflows/   ci.yml: lint + tests only
-```
-
-## What is deliberately left for you
-
-The template stops at "runs on my laptop". Your project adds, depending on your
-course and variant:
-
-- **Infrastructure as code** (Terraform) for your cloud: AWS **or** GCP.
-- **Networking**: your own VPC, subnets and firewall rules; the database is
-  never reachable from the internet.
-- **Orchestration**: Kubernetes manifests or a Helm chart (Deployment,
-  Service, Ingress, probes using `/healthz` and `/readyz`, resource limits,
-  autoscaling), or the platform your variant requires.
-- **Database**: your own PostgreSQL / MySQL (and ClickHouse if your variant
-  has it) with separate roles (`admin`, `app_rw`, `app_ro`), a password policy
-  and backups. Start from `app/sql/`, then harden it.
-- **Secrets**: a cloud secret manager (AWS Secrets Manager / SSM Parameter
-  Store, or GCP Secret Manager), delivered to the app as env vars or files.
-- **CI/CD**: extend `ci.yml` with image build, security checks (secret scan,
-  image scan, dependency audit, password policy), push to a registry, deploy
-  and rollback.
-- **Monitoring and logging**: scrape `/metrics`, dashboards, alert rules,
-  central collection of the JSON logs.
-
-Keep the app code mostly as it is: you're graded on how you build, ship, secure
-and run it, not on new features.
+Built on the CSS4005 course template (`weeebdev-edu/css4005-final-project`). k3s install script from get.k3s.io;
+kube-state-metrics, Prometheus and Grafana upstream images. Written with help from an AI assistant (Claude);
+every file is explained in the report and the ADRs.

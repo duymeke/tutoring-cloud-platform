@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tutoring-config
+  namespace: tutoring
+data:
+  APP_NAME: "${APP_NAME}"
+  APP_OWNER: "${APP_OWNER}"
+  APP_VERSION: "${GIT_SHA}"
+  GIT_SHA: "${GIT_SHA}"
+  # Private Route 53 name; the DB failover script repoints it to the promoted replica.
+  DB_URL: "mysql+pymysql://app_rw:${DB_PASSWORD}@${DB_HOST}:3306/tutoring"
+  STORAGE_BACKEND: "s3"
+  BUCKET: "${BUCKET}"
+  AWS_DEFAULT_REGION: "${REGION}"
+  LOG_LEVEL: "INFO"
+  LOG_FORMAT: "json"
+  PASSWORD_MIN_LENGTH: "${PASSWORD_MIN_LENGTH}"

@@ -1,0 +1,7 @@
+# gitleaks: default rules + allow the documented placeholder values of the course template.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Template placeholders, not secrets"
+paths = ['''\.env\.example$''']

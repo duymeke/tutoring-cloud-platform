@@ -1,0 +1,24 @@
+#!/bin/bash
+# First-boot entrypoint for a k3s node. No secrets here: they are read from SSM by the scripts.
+set -euo pipefail
+exec > >(tee -a /var/log/bootstrap.log) 2>&1
+
+install -d -m 0700 /etc/tutoring
+cat >/etc/tutoring/node.env <<'EOF'
+NODE_ROLE=${node_role}
+REGION=${region}
+AWS_DEFAULT_REGION=${region}
+BUCKET=${bucket}
+SSM_PREFIX=${ssm_prefix}
+K3S_SERVER_IP=${server_ip}
+LOG_GROUP_APP=${log_group_app}
+LOG_GROUP_SYSTEM=${log_group_system}
+BOOTSTRAP_ETAG=${bootstrap_etag}
+${extra_env}
+EOF
+chmod 0600 /etc/tutoring/node.env
+
+until snap install aws-cli --classic; do sleep 10; done
+install -d -m 0700 /opt/bootstrap
+until /snap/bin/aws s3 cp --recursive --region ${region} s3://${bucket}/bootstrap/ /opt/bootstrap/; do sleep 10; done
+bash /opt/bootstrap/${node_role}.sh

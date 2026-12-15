@@ -1,0 +1,9 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: tutoring-app
+  namespace: tutoring
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: tutoring-app }
