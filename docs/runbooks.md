@@ -72,6 +72,14 @@ scripts/ops/kubectl.sh -n tutoring delete pod -l app=tutoring-app --wait=false  
 aws ec2 terminate-instances --instance-ids <one agent id>                         # ASG replaces the node (~4 min)
 ```
 
+### 4.2b Node drain (planned maintenance)
+```bash
+scripts/ops/kubectl.sh get nodes
+scripts/ops/kubectl.sh drain <agent-node-name> --ignore-daemonsets --delete-emptydir-data --timeout=180s
+scripts/ops/kubectl.sh -n tutoring get pods -o wide        # pods rescheduled, PDB kept 1+ available
+scripts/ops/kubectl.sh uncordon <agent-node-name>
+```
+
 ### 4.3 Zone failure (app tier)
 ```bash
 scripts/ops/zone-failure.sh fail us-east-1a     # zone a agents gone, ASG launches only in b

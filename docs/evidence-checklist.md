@@ -74,3 +74,11 @@ Keep the AWS console region **N. Virginia (us-east-1)**. Crop to the useful part
 | 44 | `44-pricing-calculator.png` | calculator.aws | 24/7 monthly estimate 📏 |
 | 45 | `45-actual-spend.png` | Billing / Learner Lab budget panel | actual spend 📏 |
 | 46 | `46-teardown.png` | after `terraform destroy` | empty EC2/VPC/LB lists |
+
+## F. Extra items the assignment asks for
+
+| # | File | Command | What |
+|---|---|---|---|
+| 47 | `47-db-unreachable.png` | laptop: `nc -vz -w 5 <alb-dns> 3306`; console: MySQL instances have **no public IP**; from a k3s agent `nc -vz 10.125.21.10 3306` works | DB not reachable from the internet, reachable from the app tier |
+| 48 | `48-node-drain.png` | `scripts/ops/kubectl.sh drain <agent-node> --ignore-daemonsets --delete-emptydir-data` + probe | pods move, probe failed 0, then `uncordon` |
+| 49 | `49-shared-cluster-ui.png` (optional) | Prometheus → Alerts / Targets | all targets UP |

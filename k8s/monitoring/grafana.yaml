@@ -30,6 +30,7 @@ spec:
   template:
     metadata: { labels: { app: grafana } }
     spec:
+      automountServiceAccountToken: false
       securityContext: { runAsNonRoot: true, runAsUser: 472, fsGroup: 472, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: grafana
@@ -44,6 +45,7 @@ spec:
             requests: { cpu: 30m, memory: 96Mi }
             limits: { cpu: 300m, memory: 256Mi }
           readinessProbe: { httpGet: { path: /api/health, port: http }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /api/health, port: http }, periodSeconds: 20, initialDelaySeconds: 30 }
           securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } }
           volumeMounts:
             - { name: provisioning, mountPath: /etc/grafana/provisioning/datasources/datasources.yml, subPath: datasources.yml }

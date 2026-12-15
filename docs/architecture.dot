@@ -1,0 +1,57 @@
+// Architecture of the Tutoring sessions platform. Render: dot -Tpng -Gdpi=160 architecture.dot -o architecture.png
+digraph G {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=13, splines=true, nodesep=0.35, ranksep=0.45, bgcolor="white", pad=0.3,
+         label="Tutoring sessions platform — ci-dinmukhamed-suleim-7398 (us-east-1)", labelloc=t];
+  node  [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, fillcolor="#FFFFFF", color="#4A5568"];
+  edge  [fontname="Helvetica", fontsize=9, color="#4A5568"];
+
+  users [label="Users (students, tutors)\nHTTPS", shape=oval, fillcolor="#FCE9CC"];
+  gha   [label="GitHub Actions\nlint · test · gitleaks · Trivy · Checkov\nbuild → ECR → deploy", fillcolor="#EEEEEE"];
+
+  subgraph cluster_vpc {
+    label="VPC 10.125.0.0/16"; style="dashed,rounded"; color="#3E5C86"; fontcolor="#3E5C86";
+    subgraph cluster_pub { label="Public subnets 10.125.1.0/24 (a) · 10.125.2.0/24 (b)"; style="filled,rounded"; fillcolor="#E8EEF6"; color="#E8EEF6";
+      alb [label="Application Load Balancer (2 AZ)\n443 TLS 1.2/1.3 · 80→301\nhealth check /readyz", fillcolor="#FFFFFF"];
+      nat [label="NAT instance t3.nano (zone a)\nADR-0001", fillcolor="#FFFFFF"];
+    }
+    subgraph cluster_app { label="App subnets 10.125.11.0/24 (a) · 10.125.12.0/24 (b) — k3s cluster"; style="filled,rounded"; fillcolor="#FCE9CC"; color="#FCE9CC";
+      server [label="k3s server 10.125.11.10\ncontrol plane (tainted)\ntutoring-deploy · cron", fillcolor="#FFFFFF"];
+      agA [label="k3s agent (zone a)\nTraefik · app pods", fillcolor="#FFFFFF"];
+      agB [label="k3s agent (zone b)\nTraefik · app pods", fillcolor="#FFFFFF"];
+      asg [label="Auto Scaling group 2–4\nscheduled peak 16:30–22:30\n+ CPU target 60 %", shape=note, fillcolor="#FFF7E6"];
+      pods [label="Deployment tutoring-app ≥2 replicas\nHPA CPU 50 % (2–6) · PDB · NetworkPolicy\nPrometheus · Grafana · kube-state-metrics", shape=note, fillcolor="#FFF7E6"];
+    }
+    subgraph cluster_db { label="DB subnets 10.125.21.0/24 (a) · 10.125.22.0/24 (b) — NACL"; style="filled,rounded"; fillcolor="#DCEFEA"; color="#DCEFEA";
+      dbp [label="MySQL 8 primary 10.125.21.10\nEBS data volume (encrypted)", fillcolor="#FFFFFF"];
+      dbr [label="MySQL 8 replica 10.125.22.10\nsuper_read_only", fillcolor="#FFFFFF"];
+    }
+    r53 [label="Route 53 private\nmysql.tutoring.internal", shape=cylinder, fillcolor="#FFFFFF"];
+    s3ep [label="S3 gateway endpoint", shape=hexagon, fillcolor="#FFFFFF"];
+  }
+
+  s3  [label="S3 data bucket (versioned, SSE)\nitems/ (presigned URLs) · backups/ 14 d\nlogs/ · bootstrap/ · deploy/", shape=folder, fillcolor="#F6F5F0"];
+  ecr [label="ECR\nimmutable SHA tags · scan on push", shape=folder, fillcolor="#F6F5F0"];
+  ssm [label="SSM Parameter Store\nSecureString secrets → 0400 files\nSession Manager · Run Command", shape=folder, fillcolor="#F6F5F0"];
+  cw  [label="CloudWatch\ndashboard · 8 alarms → SNS e-mail\nLogs + Insights · DLM snapshots 4 h", shape=folder, fillcolor="#F6F5F0"];
+
+  users -> alb [label="443"];
+  alb -> agA [label="80 (SG: alb→node)"];
+  alb -> agB;
+  agA -> pods [style=dotted, arrowhead=none];
+  agB -> pods [style=dotted, arrowhead=none];
+  asg -> agA [style=dotted, arrowhead=none]; asg -> agB [style=dotted, arrowhead=none];
+  server -> agA [label="6443 / VXLAN", dir=both, style=dashed];
+  server -> agB [dir=both, style=dashed];
+  agA -> r53 [style=dashed, label="DNS"];
+  agA -> dbp [label="3306 (SG: node→db)"];
+  agB -> dbp;
+  dbp -> dbr [label="GTID async, TLS", color="#1F7A65"];
+  agA -> nat [style=dashed, label="egress"];
+  dbp -> s3ep [style=dashed, label="dumps 2 h"];
+  s3ep -> s3;
+  gha -> ecr [label="push :sha"];
+  gha -> ssm [label="send-command\ntutoring-deploy <sha>"];
+  ssm -> server [style=dashed];
+  agB -> ecr [style=dashed, label="pull"];
+  agB -> cw [style=dashed, label="logs, metrics"];
+}
