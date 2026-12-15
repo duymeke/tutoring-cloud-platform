@@ -74,7 +74,7 @@ jobs:
         run: shellcheck -x scripts/node/*.sh scripts/ops/*.sh scripts/ci/*.sh
       - name: Trivy IaC scan (Terraform + Kubernetes)
         if: always()
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: config
           scan-ref: .
@@ -113,7 +113,7 @@ jobs:
       - name: docker build
         run: docker build -t $IMAGE_NAME:${{ github.sha }} .
       - name: Trivy image scan (fails on CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
           severity: CRITICAL
@@ -123,7 +123,7 @@ jobs:
           output: trivy-image.txt
       - name: Trivy image report (HIGH+CRITICAL, informational)
         if: always()
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
           severity: HIGH,CRITICAL
