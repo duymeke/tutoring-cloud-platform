@@ -1,7 +1,7 @@
 # Personal variant — CSS4005 final project. No secrets in this file.
 prefix                  = "ci-dinmukhamed-suleim-7398"
 app_name                = "Tutoring sessions"
-owner                   = "Dinmukhamed Suleimenov (S23067737)" # TODO: full name and student ID
+owner                   = "Dinmukhamed Suleimenov - S23067737" # TODO: full name and student ID
 vpc_cidr                = "10.125.0.0/16"
 traffic_pattern         = "scheduled-peaks"
 rpo_hours               = 4
