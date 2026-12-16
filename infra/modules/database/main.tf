@@ -2,6 +2,16 @@
 # Data lives on a separate encrypted EBS volume per host; DLM snapshots it every rpo_hours.
 # Apps connect to mysql.<zone> (Route 53 private record), so failover = promote + repoint the record.
 
+terraform {
+  required_providers {
+    aws = {
+      source                = "hashicorp/aws"
+      configuration_aliases = [aws.untagged]
+    }
+  }
+}
+
+variable "enable_dlm" { type = bool }
 variable "prefix" { type = string }
 variable "region" { type = string }
 variable "vpc_id" { type = string }
@@ -137,6 +147,8 @@ resource "aws_route53_record" "hosts" {
 # --- scheduled EBS snapshots (RPO 4 h kept backup_retention_days) ------------------
 
 resource "aws_dlm_lifecycle_policy" "mysql" {
+  count              = var.enable_dlm ? 1 : 0
+  provider           = aws.untagged # no tags: dlm:TagResource is denied in Learner Lab
   description        = "${var.prefix} MySQL data volumes every ${var.rpo_hours}h kept ${var.backup_retention_days}d"
   execution_role_arn = var.dlm_role_arn
   state              = "ENABLED"

@@ -31,3 +31,10 @@ provider "aws" {
     }
   }
 }
+
+# Same account, no default tags: the Learner Lab role may not tag DLM policies
+# (dlm:TagResource is denied), so the snapshot policy is created untagged.
+provider "aws" {
+  alias  = "untagged"
+  region = var.region
+}

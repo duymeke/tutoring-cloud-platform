@@ -103,6 +103,12 @@ variable "create_budget" {
   default     = true
 }
 
+variable "enable_dlm" {
+  description = "Scheduled EBS snapshots with Data Lifecycle Manager (set false if the lab denies dlm:*)"
+  type        = bool
+  default     = true
+}
+
 variable "github_repo" {
   description = "owner/repo, used for the GitHub OIDC deploy role when use_lab_role = false"
   type        = string

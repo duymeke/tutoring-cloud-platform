@@ -65,7 +65,12 @@ module "security" {
 }
 
 module "database" {
-  source                = "../../modules/database"
+  source = "../../modules/database"
+  providers = {
+    aws          = aws
+    aws.untagged = aws.untagged
+  }
+  enable_dlm            = var.enable_dlm
   prefix                = var.prefix
   region                = var.region
   vpc_id                = module.network.vpc_id
