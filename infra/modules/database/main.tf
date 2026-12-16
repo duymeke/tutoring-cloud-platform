@@ -134,10 +134,10 @@ resource "aws_route53_record" "hosts" {
   records = [aws_instance.mysql[count.index].private_ip]
 }
 
-# --- scheduled EBS snapshots (RPO 4 h, kept backup_retention_days) ------------------
+# --- scheduled EBS snapshots (RPO 4 h kept backup_retention_days) ------------------
 
 resource "aws_dlm_lifecycle_policy" "mysql" {
-  description        = "${var.prefix} MySQL data volumes every ${var.rpo_hours}h, kept ${var.backup_retention_days}d"
+  description        = "${var.prefix} MySQL data volumes every ${var.rpo_hours}h kept ${var.backup_retention_days}d"
   execution_role_arn = var.dlm_role_arn
   state              = "ENABLED"
 
