@@ -9,20 +9,36 @@ variable "bootstrap_dir" {
   type        = string
 }
 
-resource "aws_s3_bucket" "data" {
-  bucket        = "${var.prefix}-data-${var.account_id}"
-  force_destroy = true # teardown after grading must be one command
+# The bucket itself is created by the AWS CLI: the Learner Lab SCP denies
+# s3:GetBucketObjectLockConfiguration, which the aws_s3_bucket resource always reads.
+# All its settings below are normal Terraform resources. Destroy empties and deletes it.
+resource "terraform_data" "bucket" {
+  input = "${var.prefix}-data-${var.account_id}"
+
+  provisioner "local-exec" {
+    command = "${path.module}/../../../scripts/ops/s3-bucket.sh create ${self.input} ${var.region}"
+  }
+
+  provisioner "local-exec" {
+    when    = destroy
+    command = "${path.module}/../../../scripts/ops/s3-bucket.sh delete ${self.input}"
+  }
+}
+
+locals {
+  bucket_name = terraform_data.bucket.output
+  bucket_arn  = "arn:aws:s3:::${terraform_data.bucket.output}"
 }
 
 resource "aws_s3_bucket_versioning" "data" {
-  bucket = aws_s3_bucket.data.id
+  bucket = local.bucket_name
   versioning_configuration {
     status = "Enabled"
   }
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "data" {
-  bucket = aws_s3_bucket.data.id
+  bucket = local.bucket_name
   rule {
     apply_server_side_encryption_by_default {
       sse_algorithm = "AES256"
@@ -32,7 +48,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "data" {
 }
 
 resource "aws_s3_bucket_public_access_block" "data" {
-  bucket                  = aws_s3_bucket.data.id
+  bucket                  = local.bucket_name
   block_public_acls       = true
   block_public_policy     = true
   ignore_public_acls      = true
@@ -40,7 +56,7 @@ resource "aws_s3_bucket_public_access_block" "data" {
 }
 
 resource "aws_s3_bucket_ownership_controls" "data" {
-  bucket = aws_s3_bucket.data.id
+  bucket = local.bucket_name
   rule {
     object_ownership = "BucketOwnerEnforced"
   }
@@ -52,7 +68,7 @@ locals {
 }
 
 resource "aws_s3_bucket_policy" "data" {
-  bucket     = aws_s3_bucket.data.id
+  bucket     = local.bucket_name
   depends_on = [aws_s3_bucket_public_access_block.data]
   policy = jsonencode({
     Version = "2012-10-17"
@@ -62,7 +78,7 @@ resource "aws_s3_bucket_policy" "data" {
         Effect    = "Deny"
         Principal = "*"
         Action    = "s3:*"
-        Resource  = [aws_s3_bucket.data.arn, "${aws_s3_bucket.data.arn}/*"]
+        Resource  = [local.bucket_arn, "${local.bucket_arn}/*"]
         Condition = { Bool = { "aws:SecureTransport" = "false" } }
       },
       {
@@ -70,14 +86,14 @@ resource "aws_s3_bucket_policy" "data" {
         Effect    = "Allow"
         Principal = { AWS = "arn:aws:iam::${local.elb_account}:root" }
         Action    = "s3:PutObject"
-        Resource  = "${aws_s3_bucket.data.arn}/logs/alb/AWSLogs/${var.account_id}/*"
+        Resource  = "${local.bucket_arn}/logs/alb/AWSLogs/${var.account_id}/*"
       },
       {
         Sid       = "FlowLogsWrite"
         Effect    = "Allow"
         Principal = { Service = "delivery.logs.amazonaws.com" }
         Action    = "s3:PutObject"
-        Resource  = "${aws_s3_bucket.data.arn}/logs/vpc-flow/AWSLogs/${var.account_id}/*"
+        Resource  = "${local.bucket_arn}/logs/vpc-flow/AWSLogs/${var.account_id}/*"
         Condition = { StringEquals = { "aws:SourceAccount" = var.account_id } }
       },
       {
@@ -85,7 +101,7 @@ resource "aws_s3_bucket_policy" "data" {
         Effect    = "Allow"
         Principal = { Service = "delivery.logs.amazonaws.com" }
         Action    = ["s3:GetBucketAcl", "s3:ListBucket"]
-        Resource  = aws_s3_bucket.data.arn
+        Resource  = local.bucket_arn
         Condition = { StringEquals = { "aws:SourceAccount" = var.account_id } }
       },
     ]
@@ -93,7 +109,7 @@ resource "aws_s3_bucket_policy" "data" {
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "data" {
-  bucket     = aws_s3_bucket.data.id
+  bucket     = local.bucket_name
   depends_on = [aws_s3_bucket_versioning.data]
 
   # Variant: backups are kept backup_retention_days (14) days.
@@ -161,7 +177,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "data" {
 # Bootstrap scripts read by the VMs at first boot (keeps user_data small and secret-free).
 resource "aws_s3_object" "bootstrap" {
   for_each = fileset(var.bootstrap_dir, "**")
-  bucket   = aws_s3_bucket.data.id
+  bucket   = local.bucket_name
   key      = "bootstrap/${each.value}"
   source   = "${var.bootstrap_dir}/${each.value}"
   etag     = filemd5("${var.bootstrap_dir}/${each.value}")
@@ -197,8 +213,8 @@ resource "aws_ecr_lifecycle_policy" "app" {
   })
 }
 
-output "bucket_name" { value = aws_s3_bucket.data.id }
-output "bucket_arn" { value = aws_s3_bucket.data.arn }
+output "bucket_name" { value = local.bucket_name }
+output "bucket_arn" { value = local.bucket_arn }
 output "bucket_policy_id" { value = aws_s3_bucket_policy.data.id }
 output "ecr_repository_url" { value = aws_ecr_repository.app.repository_url }
 output "ecr_repository_arn" { value = aws_ecr_repository.app.arn }

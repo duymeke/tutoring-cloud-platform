@@ -36,19 +36,35 @@ provider "aws" {
 
 data "aws_caller_identity" "me" {}
 
-resource "aws_s3_bucket" "state" {
-  bucket = "${var.prefix}-tfstate-${data.aws_caller_identity.me.account_id}"
+# Created by the AWS CLI: the Learner Lab SCP denies s3:GetBucketObjectLockConfiguration,
+# which the aws_s3_bucket resource always reads. Its settings below are normal resources.
+resource "terraform_data" "state_bucket" {
+  input = "${var.prefix}-tfstate-${data.aws_caller_identity.me.account_id}"
+
+  provisioner "local-exec" {
+    command = "${path.module}/../../scripts/ops/s3-bucket.sh create ${self.input} ${var.region}"
+  }
+
+  provisioner "local-exec" {
+    when    = destroy
+    command = "${path.module}/../../scripts/ops/s3-bucket.sh delete ${self.input}"
+  }
+}
+
+locals {
+  state_bucket     = terraform_data.state_bucket.output
+  state_bucket_arn = "arn:aws:s3:::${terraform_data.state_bucket.output}"
 }
 
 resource "aws_s3_bucket_versioning" "state" {
-  bucket = aws_s3_bucket.state.id
+  bucket = local.state_bucket
   versioning_configuration {
     status = "Enabled"
   }
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "state" {
-  bucket = aws_s3_bucket.state.id
+  bucket = local.state_bucket
   rule {
     apply_server_side_encryption_by_default {
       sse_algorithm = "AES256"
@@ -57,7 +73,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "state" {
 }
 
 resource "aws_s3_bucket_public_access_block" "state" {
-  bucket                  = aws_s3_bucket.state.id
+  bucket                  = local.state_bucket
   block_public_acls       = true
   block_public_policy     = true
   ignore_public_acls      = true
@@ -65,7 +81,7 @@ resource "aws_s3_bucket_public_access_block" "state" {
 }
 
 resource "aws_s3_bucket_policy" "state_tls_only" {
-  bucket = aws_s3_bucket.state.id
+  bucket = local.state_bucket
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -73,7 +89,7 @@ resource "aws_s3_bucket_policy" "state_tls_only" {
       Effect    = "Deny"
       Principal = "*"
       Action    = "s3:*"
-      Resource  = [aws_s3_bucket.state.arn, "${aws_s3_bucket.state.arn}/*"]
+      Resource  = [local.state_bucket_arn, "${local.state_bucket_arn}/*"]
       Condition = { Bool = { "aws:SecureTransport" = "false" } }
     }]
   })
@@ -97,7 +113,7 @@ resource "aws_dynamodb_table" "lock" {
 
 output "backend_hcl" {
   value = <<-EOT
-    bucket         = "${aws_s3_bucket.state.id}"
+    bucket         = "${local.state_bucket}"
     key            = "prod/terraform.tfstate"
     region         = "${var.region}"
     dynamodb_table = "${aws_dynamodb_table.lock.name}"
