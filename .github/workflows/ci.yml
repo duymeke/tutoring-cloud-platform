@@ -166,7 +166,8 @@ jobs:
         run: |
           aws ecr wait image-scan-complete --repository-name "$PREFIX/$IMAGE_NAME" --image-id imageTag=${{ github.sha }} || true
           aws ecr describe-image-scan-findings --repository-name "$PREFIX/$IMAGE_NAME" \
-            --image-id imageTag=${{ github.sha }} --query 'imageScanFindings.findingSeverityCounts'
+            --image-id imageTag=${{ github.sha }} --query 'imageScanFindings.findingSeverityCounts' \
+            || echo 'ECR scan result not available in this account (Learner Lab); the Trivy image scan above is the gate'
 
   deploy:
     name: deploy to k3s (fails + rolls back on bad readiness)
