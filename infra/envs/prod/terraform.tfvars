@@ -20,5 +20,6 @@ backup_retention_days   = 14
 # Environment
 region       = "us-east-1"
 alert_email  = "suleimenovdimash7@gmail.com" # TODO: your e-mail for alarms
-use_lab_role = true              # AWS Academy Learner Lab
-github_repo  = ""                # e.g. "your-github/css4005-final-project"
+use_lab_role = true                          # AWS Academy Learner Lab
+github_repo  = ""                            # e.g. "your-github/css4005-final-project"
+enable_dlm   = false                         # Learner Lab denies dlm:CreateLifecyclePolicy
