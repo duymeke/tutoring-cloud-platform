@@ -16,6 +16,8 @@ env:
   AWS_REGION: us-east-1
   PREFIX: ci-dinmukhamed-suleim-7398
   IMAGE_NAME: tutoring-app
+  # Trivy DB mirrors in order (mirror.gcr.io rate-limits shared runners: HTTP 429)
+  TRIVY_DB_REPOSITORY: public.ecr.aws/aquasecurity/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2,mirror.gcr.io/aquasec/trivy-db:2
 
 jobs:
   test:
