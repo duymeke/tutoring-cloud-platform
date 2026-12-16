@@ -4,18 +4,11 @@ data "aws_availability_zones" "available" {
   state = "available"
 }
 
-# Ubuntu 24.04 LTS: SSM agent preinstalled (no SSH needed), unattended-upgrades on by default.
-data "aws_ami" "ubuntu" {
-  most_recent = true
-  owners      = ["099720108685"] # Canonical
-  filter {
-    name   = "name"
-    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"]
-  }
-  filter {
-    name   = "virtualization-type"
-    values = ["hvm"]
-  }
+# Ubuntu 24.04 LTS (SSM agent preinstalled, unattended-upgrades on by default).
+# Canonical's public SSM parameter always points at the current AMI; in Learner Lab
+# describe-images on Canonical's account returns nothing, the parameter works.
+data "aws_ssm_parameter" "ubuntu_ami" {
+  name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
 }
 
 locals {
@@ -41,7 +34,7 @@ module "network" {
   vpc_cidr          = var.vpc_cidr
   azs               = local.azs
   region            = var.region
-  ami_id            = data.aws_ami.ubuntu.id
+  ami_id            = data.aws_ssm_parameter.ubuntu_ami.insecure_value
   nat_instance_type = var.nat_instance_type
 
   flow_log_bucket_arn = module.storage.bucket_arn
@@ -76,7 +69,7 @@ module "database" {
   prefix                = var.prefix
   region                = var.region
   vpc_id                = module.network.vpc_id
-  ami_id                = data.aws_ami.ubuntu.id
+  ami_id                = data.aws_ssm_parameter.ubuntu_ami.insecure_value
   instance_type         = var.db_instance_type
   subnet_ids            = module.network.db_subnet_ids
   subnet_cidrs          = module.network.db_subnet_cidrs
@@ -101,7 +94,7 @@ module "cluster" {
   prefix               = var.prefix
   region               = var.region
   vpc_id               = module.network.vpc_id
-  ami_id               = data.aws_ami.ubuntu.id
+  ami_id               = data.aws_ssm_parameter.ubuntu_ami.insecure_value
   public_subnet_ids    = module.network.public_subnet_ids
   app_subnet_ids       = module.network.app_subnet_ids
   app_subnet_cidrs     = module.network.app_subnet_cidrs
