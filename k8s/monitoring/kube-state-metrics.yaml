@@ -47,7 +47,7 @@ spec:
       containers:
         - name: kube-state-metrics
           image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.13.0
-          args: [--resources=pods,deployments,replicasets,horizontalpodautoscalers,nodes,services,namespaces,poddisruptionbudgets]
+          args: ["--resources=pods,deployments,replicasets,horizontalpodautoscalers,nodes,services,namespaces,poddisruptionbudgets"]
           ports: [{ name: http, containerPort: 8080 }]
           resources:
             requests: { cpu: 20m, memory: 48Mi }
