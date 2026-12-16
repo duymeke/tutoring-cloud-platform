@@ -32,7 +32,8 @@ alb_dns() {
 # Usage: ssm_run <instance-id> <timeout-seconds> <script text>
 ssm_run() {
   local id=$1 timeout=$2 script=$3 cmd status params
-  params=$(jq -n --arg s "$script" '{commands: [$s], executionTimeout: ["'"$timeout"'"]}')
+  # AWS-RunShellScript runs /bin/sh (dash on Ubuntu): feed the script to bash so pipefail etc. work
+  params=$(jq -n --arg s "$script" '{commands: ["bash <<'"'"'SSM_SCRIPT_EOF'"'"'\n" + $s + "\nSSM_SCRIPT_EOF"], executionTimeout: ["'"$timeout"'"]}')
   cmd=$(aws ssm send-command --instance-ids "$id" --document-name AWS-RunShellScript \
     --comment "$PREFIX ops" --parameters "$params" --timeout-seconds 60 \
     --query Command.CommandId --output text)
