@@ -36,6 +36,7 @@ spec:
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone
+          nodeTaintsPolicy: Honor # ignore the tainted server and cordoned nodes when counting zones
           whenUnsatisfiable: DoNotSchedule
           labelSelector: { matchLabels: { app: tutoring-app } }
         - maxSkew: 1
