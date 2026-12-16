@@ -259,7 +259,7 @@ resource "aws_lb_target_group" "web" {
   deregistration_delay = 30
 
   health_check {
-    path                = "/readyz" # 200 only when DB and S3 answer
+    path                = "/healthz" # liveness only: a DB outage must not make the ASG replace nodes
     matcher             = "200"
     interval            = 10
     timeout             = 5
