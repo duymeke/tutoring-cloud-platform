@@ -1,0 +1,22 @@
+# Two Traefik replicas in different zones (k3s ships Traefik as a Helm chart; this
+# HelmChartConfig overrides its values). Found during deployment: with one replica,
+# losing its node gave 502s from the ALB until Traefik was rescheduled.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    deployment:
+      replicas: 2
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: traefik
